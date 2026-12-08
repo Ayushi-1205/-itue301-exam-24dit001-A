@@ -1,11 +1,12 @@
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
-const { users, getJwtSecret } = require('../config/store');
+const Customer = require('../models/Customer');
+const { getJwtSecret } = require('../config/store');
 
 // POST /api/v1/auth/register (Public - always creates a 'customer' account)
 async function register(req, res, next) {
   try {
-    const { name, email, password } = req.body || {};
+    const { name, email, password, phone } = req.body || {};
 
     if (
       typeof name !== 'string' ||
@@ -21,37 +22,25 @@ async function register(req, res, next) {
       });
     }
 
-    const normalizedEmail = email.trim().toLowerCase();
-    const existingUser = users.find((user) => user.email === normalizedEmail);
-
-    if (existingUser) {
-      return res.status(409).json({
-        success: false,
-        message: 'A user with this email already exists.',
-      });
-    }
-
-    const passwordHash = await bcrypt.hash(password, 10);
+    const hashedPassword = await bcrypt.hash(password, 10);
 
     // Role is hardcoded to 'customer' regardless of any role sent by the client
-    const newUser = {
-      _id: `user-${users.length + 1}`,
+    const customer = await Customer.create({
       name: name.trim(),
-      email: normalizedEmail,
-      passwordHash,
+      email: email.trim().toLowerCase(),
+      password: hashedPassword,
+      phone: typeof phone === 'string' ? phone.trim() : undefined,
       role: 'customer',
-      createdAt: new Date().toISOString(),
-    };
-
-    users.push(newUser);
+    });
 
     return res.status(201).json({
       success: true,
       user: {
-        _id: newUser._id,
-        name: newUser.name,
-        email: newUser.email,
-        role: newUser.role,
+        _id: customer._id,
+        name: customer.name,
+        email: customer.email,
+        phone: customer.phone,
+        role: customer.role,
       },
     });
   } catch (error) {
@@ -76,8 +65,10 @@ async function login(req, res, next) {
       });
     }
 
-    const normalizedEmail = email.trim().toLowerCase();
-    const user = users.find((item) => item.email === normalizedEmail);
+    // Explicitly select password because Customer schema sets select: false
+    const user = await Customer.findOne({
+      email: email.trim().toLowerCase(),
+    }).select('+password');
 
     if (!user) {
       return res.status(401).json({
@@ -86,7 +77,7 @@ async function login(req, res, next) {
       });
     }
 
-    const isPasswordValid = await bcrypt.compare(password, user.passwordHash);
+    const isPasswordValid = await bcrypt.compare(password, user.password);
     if (!isPasswordValid) {
       return res.status(401).json({
         success: false,
@@ -95,7 +86,7 @@ async function login(req, res, next) {
     }
 
     const token = jwt.sign(
-      { id: user._id, role: user.role },
+      { id: user._id.toString(), role: user.role },
       getJwtSecret(),
       { expiresIn: '1h' }
     );
@@ -107,6 +98,7 @@ async function login(req, res, next) {
         _id: user._id,
         name: user.name,
         email: user.email,
+        phone: user.phone,
         role: user.role,
       },
     });

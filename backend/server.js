@@ -5,7 +5,7 @@ const dotenv = require('dotenv');
 // Load environment variables from .env before reading config
 dotenv.config();
 
-const { seedInitialData } = require('./config/store');
+const connectDB = require('./config/db');
 const requestLogger = require('./middleware/requestLogger');
 const notFoundHandler = require('./middleware/notFoundHandler');
 const errorHandler = require('./middleware/errorHandler');
@@ -15,9 +15,6 @@ const parcelRoutes = require('./routes/parcelRoutes');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
-
-// Seed initial hubs and demo agent account for Task 3 testing
-seedInitialData();
 
 // Middleware pipeline in required order:
 // 1. Global request logger
@@ -40,6 +37,14 @@ app.use(notFoundHandler);
 // 5. Global error handler (registered last)
 app.use(errorHandler);
 
-app.listen(PORT, () => {
-  console.log(`SwiftParcel backend server running on http://localhost:${PORT}`);
-});
+// Connect to MongoDB first, then start listening
+connectDB()
+  .then(() => {
+    app.listen(PORT, () => {
+      console.log(`SwiftParcel backend server running on http://localhost:${PORT}`);
+    });
+  })
+  .catch((error) => {
+    console.error('Failed to connect to MongoDB:', error.message);
+    process.exit(1);
+  });
