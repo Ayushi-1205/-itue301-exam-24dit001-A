@@ -1,34 +1,106 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { API_BASE_URL } from '../config';
 import { useAuth } from '../context/AuthContext';
 
-// Login page for frontend demo authentication in Task 1
+// Login & Customer Registration page connected to /api/v1/auth endpoints
 function LoginPage() {
   const { customer, token, role: activeRole, login, logout } = useAuth();
   const navigate = useNavigate();
 
+  // Switch between 'login' and 'register'
+  const [mode, setMode] = useState('login');
+
   // Controlled form inputs
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
-  const [role, setRole] = useState('customer');
+  const [phone, setPhone] = useState('');
+  const [password, setPassword] = useState('');
+
+  // Request feedback states
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [successMessage, setSuccessMessage] = useState('');
 
-  const handleSubmit = (event) => {
+  const handleModeSwitch = (nextMode) => {
+    setMode(nextMode);
+    setError('');
+    setSuccessMessage('');
+  };
+
+  const handleSubmit = async (event) => {
     event.preventDefault();
+    setError('');
+    setSuccessMessage('');
 
-    if (!name.trim() || !email.trim()) {
-      setError('Please enter both your name and email address.');
+    if (mode === 'register') {
+      if (!name.trim() || !email.trim() || !password) {
+        setError('Please enter your name, email address, and password.');
+        return;
+      }
+
+      setLoading(true);
+      try {
+        const response = await fetch(`${API_BASE_URL}/api/v1/auth/register`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: name.trim(),
+            email: email.trim(),
+            phone: phone.trim() || undefined,
+            password,
+          }),
+        });
+
+        const data = await response.json();
+        if (!response.ok) {
+          throw new Error(data.message || 'Registration failed.');
+        }
+
+        setSuccessMessage('Account registered successfully. Please sign in.');
+        setMode('login');
+        setPassword('');
+      } catch (err) {
+        setError(err.message || 'Unable to register. Please try again.');
+      } finally {
+        setLoading(false);
+      }
       return;
     }
 
-    setError('');
-    login({ name, email, role });
+    // Sign in flow (POST /api/v1/auth/login)
+    if (!email.trim() || !password) {
+      setError('Please enter both your email address and password.');
+      return;
+    }
 
-    // Navigate user based on the selected role
-    if (role === 'agent') {
-      navigate('/agent');
-    } else {
-      navigate('/book');
+    setLoading(true);
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/v1/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: email.trim(),
+          password,
+        }),
+      });
+
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.message || 'Invalid email or password.');
+      }
+
+      login({ user: data.user, token: data.token });
+
+      if (data.user?.role === 'agent') {
+        navigate('/agent');
+      } else {
+        navigate('/book');
+      }
+    } catch (err) {
+      setError(err.message || 'Unable to sign in. Please try again.');
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -67,24 +139,67 @@ function LoginPage() {
   return (
     <section className="page-container">
       <div className="card form-card">
-        <h1>SwiftParcel Login</h1>
+        <div className="auth-tabs">
+          <button
+            type="button"
+            className={`btn ${mode === 'login' ? 'btn-primary' : 'btn-outline'}`}
+            onClick={() => handleModeSwitch('login')}
+          >
+            Sign In
+          </button>
+          <button
+            type="button"
+            className={`btn ${mode === 'register' ? 'btn-primary' : 'btn-outline'}`}
+            onClick={() => handleModeSwitch('register')}
+          >
+            Register Customer
+          </button>
+        </div>
+
+        <h1>{mode === 'login' ? 'SwiftParcel Login' : 'Customer Registration'}</h1>
         <p className="subtitle">
-          Sign in to book parcels or access the courier agent panel (Task 1 Demo).
+          {mode === 'login'
+            ? 'Sign in with your email and password to book parcels or manage hubs.'
+            : 'Create a new SwiftParcel customer account.'}
         </p>
 
-        {error && <div className="alert alert-error">{error}</div>}
+        {error && (
+          <div className="alert alert-error" role="alert">
+            {error}
+          </div>
+        )}
+        {successMessage && (
+          <div className="alert alert-success" role="status">
+            {successMessage}
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="form-layout">
-          <div className="form-group">
-            <label htmlFor="login-name">Full Name</label>
-            <input
-              id="login-name"
-              type="text"
-              placeholder="e.g. Ayushi Patel"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-          </div>
+          {mode === 'register' && (
+            <>
+              <div className="form-group">
+                <label htmlFor="login-name">Full Name</label>
+                <input
+                  id="login-name"
+                  type="text"
+                  placeholder="e.g. Ayushi Patel"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                />
+              </div>
+
+              <div className="form-group">
+                <label htmlFor="login-phone">Phone (Optional)</label>
+                <input
+                  id="login-phone"
+                  type="tel"
+                  placeholder="e.g. 9876543210"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                />
+              </div>
+            </>
+          )}
 
           <div className="form-group">
             <label htmlFor="login-email">Email Address</label>
@@ -98,19 +213,28 @@ function LoginPage() {
           </div>
 
           <div className="form-group">
-            <label htmlFor="login-role">Select Role</label>
-            <select
-              id="login-role"
-              value={role}
-              onChange={(e) => setRole(e.target.value)}
-            >
-              <option value="customer">Customer</option>
-              <option value="agent">Agent</option>
-            </select>
+            <label htmlFor="login-password">Password</label>
+            <input
+              id="login-password"
+              type="password"
+              placeholder="Enter your password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
           </div>
 
-          <button type="submit" className="btn btn-primary btn-full">
-            Sign In
+          <button
+            type="submit"
+            className="btn btn-primary btn-full"
+            disabled={loading}
+          >
+            {loading
+              ? mode === 'login'
+                ? 'Signing In...'
+                : 'Registering...'
+              : mode === 'login'
+                ? 'Sign In'
+                : 'Create Account'}
           </button>
         </form>
       </div>

@@ -279,11 +279,11 @@ It does not reach Level 3 because responses return JSON resource representations
 
 | Build State | Main JS Bundle (`index-*.js`) | Lazy `AgentPanel` Chunk |
 | :--- | :--- | :--- |
-| **Before lazy loading** (static import of `AgentPanel`) | `271.03 kB` (`85.35 kB` gzip) | None (bundled inside `index-*.js`) |
-| **After lazy loading** (`React.lazy` + `Suspense`) | `272.40 kB` (`85.95 kB` gzip) | `0.69 kB` (`0.38 kB` gzip) — `dist/assets/AgentPanel-BsPhPCx9.js` |
+| **Before lazy loading** (Task 2 baseline, static `AgentPanel` import) | `271.03 kB` (`85.35 kB` gzip) | None (bundled inside `index-*.js`) |
+| **After lazy loading** (Task 2 placeholder, `React.lazy` + `Suspense`) | `272.40 kB` (`85.95 kB` gzip) | `0.69 kB` (`0.38 kB` gzip) — `dist/assets/AgentPanel-BsPhPCx9.js` |
+| **After full-stack integration** (`AgentPanel` hub & status UI, `React.lazy` + `Suspense`) | `275.36 kB` (`86.70 kB` gzip) | `4.54 kB` (`1.66 kB` gzip) — `dist/assets/AgentPanel-BKdBNpIv.js` |
 
 ### Explanation of the Difference
 
 - Without lazy loading, Vite bundles `AgentPanel` directly into the single main entry bundle (`index-*.js`), so every customer downloads agent-only code on initial load.
-- With `React.lazy()` + `Suspense`, Vite splits `AgentPanel` into a separate chunk (`dist/assets/AgentPanel-BsPhPCx9.js`, `0.69 kB`). Customers never download the `AgentPanel` chunk during initial load or normal booking/tracking navigation—only users who navigate to `/agent` fetch it on demand.
-- Because `AgentPanel` currently contains a lightweight Task 1/2 placeholder (`0.69 kB`), Vite's small dynamic-import preload helper (`~1.5 kB`) makes the split entry chunk `272.40 kB` vs `271.03 kB` right now; as agent features grow in later tasks, all additional `AgentPanel` code and dependencies stay isolated from the customer bundle.
+- With `React.lazy()` + `Suspense`, Vite splits `AgentPanel` into a separate chunk (`4.54 kB` / `1.66 kB` gzip after full-stack integration). Customers never download the `AgentPanel` chunk during initial load or normal booking/tracking navigation—only authenticated `agent` users who open `/agent` fetch it on demand.

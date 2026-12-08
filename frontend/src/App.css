@@ -452,3 +452,46 @@
     align-items: flex-start;
   }
 }
+
+/* Auth tabs & AgentPanel hub list */
+.auth-tabs {
+  display: flex;
+  gap: 0.75rem;
+  margin-bottom: 1.25rem;
+}
+
+.agent-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.hub-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.hub-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background-color: #f8fafc;
+  flex-wrap: wrap;
+}
+
+.hub-meta {
+  font-size: 0.85rem;
+  color: #64748b;
+}
+
+.hub-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
