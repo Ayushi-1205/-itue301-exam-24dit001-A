@@ -1,6 +1,8 @@
 const crypto = require('crypto');
+const Customer = require('../models/Customer');
 const Hub = require('../models/Hub');
 const Parcel = require('../models/Parcel');
+const parcelEvents = require('../events/parcelEvents');
 const { calculateParcelCharge } = require('../config/store');
 
 const PARCEL_STATUS_FLOW = [
@@ -21,8 +23,12 @@ async function bookParcel(req, res, next) {
   try {
     const { originHub, destinationCity, weightKg, serviceType } = req.body;
 
-    // 1. Check that origin hub exists
-    const hub = await Hub.findById(originHub);
+    // 1. Fetch origin hub and logged-in customer's email
+    const [hub, customer] = await Promise.all([
+      Hub.findById(originHub),
+      Customer.findById(req.user.id).select('email'),
+    ]);
+
     if (!hub) {
       return res.status(404).json({
         success: false,
@@ -51,6 +57,13 @@ async function bookParcel(req, res, next) {
       serviceType,
       charge,
       status: 'booked',
+    });
+
+    // 4. Emit parcel-booked asynchronously without delaying HTTP 201 response
+    parcelEvents.emit('parcel-booked', {
+      trackingId: parcel.trackingId,
+      destinationCity: parcel.destinationCity,
+      customerEmail: customer ? customer.email : '',
     });
 
     return res.status(201).json({

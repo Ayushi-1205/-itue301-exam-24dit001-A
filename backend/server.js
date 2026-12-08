@@ -6,6 +6,7 @@ const dotenv = require('dotenv');
 dotenv.config();
 
 const connectDB = require('./config/db');
+const { registerNotificationListeners } = require('./listeners/notificationListener');
 const requestLogger = require('./middleware/requestLogger');
 const notFoundHandler = require('./middleware/notFoundHandler');
 const errorHandler = require('./middleware/errorHandler');
@@ -16,12 +17,15 @@ const parcelRoutes = require('./routes/parcelRoutes');
 const app = express();
 const PORT = process.env.PORT || 5000;
 
+// Register background event listeners once at server startup
+registerNotificationListeners();
+
 // Middleware pipeline in required order:
 // 1. Global request logger
 app.use(requestLogger);
 
-// CORS for Vite frontend communication
-app.use(cors());
+// CORS for Vite frontend communication (exposes X-Cache header)
+app.use(cors({ exposedHeaders: ['X-Cache'] }));
 
 // 2. JSON body parser
 app.use(express.json());

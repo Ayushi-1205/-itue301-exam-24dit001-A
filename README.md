@@ -16,14 +16,19 @@ ITUE301 – Advanced Web Development Frameworks Practical Examination Project.
 │   ├── .env.example
 │   ├── index.html
 │   └── package.json
-├── backend/                   # Express.js + MongoDB REST API (Tasks 3 & 4)
+├── backend/                   # Express.js + MongoDB REST API (Tasks 3, 4 & 5)
 │   ├── config/
+│   │   ├── cache.js           # Shared node-cache instance (60s TTL, key hubs:all)
 │   │   ├── db.js              # Mongoose MongoDB connection helper
 │   │   └── store.js           # JWT secret helper and server-side charge calculator
 │   ├── controllers/
 │   │   ├── authController.js
 │   │   ├── hubController.js
 │   │   └── parcelController.js
+│   ├── events/
+│   │   └── parcelEvents.js    # Custom EventEmitter subclass & shared instance
+│   ├── listeners/
+│   │   └── notificationListener.js # Background SMS listener for parcel-booked
 │   ├── middleware/
 │   │   ├── requestLogger.js
 │   │   ├── authGuard.js
@@ -51,7 +56,7 @@ ITUE301 – Advanced Web Development Frameworks Practical Examination Project.
 ## Tech Stack
 
 - **Frontend:** React.js, Vite, React Router
-- **Backend:** Node.js, Express.js, Mongoose, MongoDB, JSON Web Tokens (`jsonwebtoken`), `bcrypt`, `dotenv`, `cors`
+- **Backend:** Node.js, Express.js, Mongoose, MongoDB, JSON Web Tokens (`jsonwebtoken`), `bcrypt`, `dotenv`, `cors`, `node-cache`, Node.js `EventEmitter`
 
 ---
 
@@ -87,11 +92,11 @@ ITUE301 – Advanced Web Development Frameworks Practical Examination Project.
 
 ---
 
-## MongoDB & Backend Setup (Tasks 3 & 4)
+## MongoDB & Backend Setup (Tasks 3, 4 & 5)
 
 1. Ensure MongoDB is running locally (default service on `127.0.0.1:27017`) or provide a MongoDB Atlas connection string.
 
-2. Install backend dependencies:
+2. Install backend dependencies (`express`, `jsonwebtoken`, `bcrypt`, `dotenv`, `cors`, `mongoose`, `node-cache`):
 
    ```bash
    cd backend
@@ -105,10 +110,6 @@ ITUE301 – Advanced Web Development Frameworks Practical Examination Project.
    MONGO_URI=mongodb://127.0.0.1:27017/swiftparcel
    JWT_SECRET=your_super_secret_jwt_key
    ```
-
-   - `PORT`: Express server port (defaults to `5000`).
-   - `MONGO_URI`: MongoDB connection string read by `backend/config/db.js`.
-   - `JWT_SECRET`: Secret key used to sign and verify JWT tokens.
 
 4. Seed initial hubs and the controlled test agent account:
 
@@ -182,15 +183,63 @@ All three models enable `{ timestamps: true }`:
 
 ---
 
+## Caching & Invalidation (`node-cache`, Task 5)
+
+- **Package**: `node-cache` installed in `backend/`.
+- **Shared Cache Instance (`backend/config/cache.js`)**: Configured with `stdTTL: 60` (60-second TTL) and cache key `hubs:all`.
+- **Cache Behaviour on `GET /api/v1/hubs`**:
+  - When `hubs:all` is absent or expired, `hubController.getHubs` fetches hubs from MongoDB, stores them in `node-cache` for 60 seconds, and sets `X-Cache: MISS`.
+  - Subsequent requests within 60 seconds serve the cached array directly from memory and set `X-Cache: HIT`.
+- **Cache Invalidation on `PATCH /api/v1/hubs/:id`**:
+  - After toggling and saving `hub.isOperational` in MongoDB, `hubController.toggleHubOperational` calls `cache.del('hubs:all')`.
+  - The very next `GET /api/v1/hubs` returns `X-Cache: MISS` with fresh updated hub data from MongoDB, and subsequent `GET` requests return `X-Cache: HIT`.
+
+### Measured Cache Performance (`GET /api/v1/hubs`)
+
+Measured against the live Express + MongoDB server (`http://localhost:5000`) using server-side `requestLogger` durations (and simultaneous Node HTTP client round-trip timings; you can capture Postman GUI timings using the same sequence):
+
+| Request # | Cache State | Server `requestLogger` Time | Client `fetch` Round-Trip Time |
+| :--- | :--- | :--- | :--- |
+| 1 | `X-Cache: MISS` (initial fetch) | `8 ms` | `15.06 ms` |
+| 2 | `X-Cache: MISS` (after `PATCH /api/v1/hubs/:id`) | `6 ms` | `8.42 ms` |
+| 3 | `X-Cache: MISS` (after second `PATCH /api/v1/hubs/:id`) | `4 ms` | `5.24 ms` |
+| 1 | `X-Cache: HIT` (cached read) | `2 ms` | `8.86 ms` |
+| 2 | `X-Cache: HIT` (cached read) | `1 ms` | `14.76 ms` |
+| 3 | `X-Cache: HIT` (cached read) | `3 ms` | `7.60 ms` |
+| **Average** | **MISS Average** | **`6.00 ms`** | **`9.57 ms`** |
+| **Average** | **HIT Average** | **`2.00 ms`** | **`10.41 ms`** |
+
+**Interpretation:** On the server (`requestLogger`), cache `HIT` responses averaged `2.00 ms` compared to `6.00 ms` for `MISS` (~3× faster) because in-memory reads avoid MongoDB query and network serialization overhead, while single-machine localhost `fetch` round-trip timings also include brief local TCP/event-loop jitter.
+
+---
+
+## Event-Driven Background Notification (Task 5)
+
+- **Event Emitter (`backend/events/parcelEvents.js`)**: Defines `class ParcelEventEmitter extends EventEmitter {}` and exports one shared `parcelEvents` instance.
+- **Notification Listener (`backend/listeners/notificationListener.js`)**: Registers a single `'parcel-booked'` listener at server startup (`registerNotificationListeners()` in `backend/server.js`). It logs `[NOTIFY] start <ISO timestamp>`, simulates a 2-second SMS delay via `setTimeout`, and logs `[NOTIFY] done <ISO timestamp>`, wrapping the handler in `try / catch` so notification errors are logged and never crash the server.
+- **Non-Blocking Booking (`POST /api/v1/parcels`)**: After saving the parcel in MongoDB, `parcelController.bookParcel` emits `'parcel-booked'` with `{ trackingId, destinationCity, customerEmail }` without awaiting it and returns HTTP `201` immediately.
+- **Observed Live Timing (`http://localhost:5000`)**:
+  1. `[NOTIFY] start 2026-12-08T09:23:29.527Z | trackingId=SP-D85E4C0F | destination=Mumbai | email=...`
+  2. `[POST] /api/v1/parcels 201 11 ms` (HTTP `201` returned in `11 ms` server time / `27.93 ms` client time)
+  3. `[NOTIFY] done 2026-12-08T09:23:31.534Z | trackingId=SP-D85E4C0F` (~`2.007 s` later, after the HTTP response finished)
+
+---
+
+## Scaling Analysis (3 Backend Instances Behind a Load Balancer)
+
+If SwiftParcel runs three Express instances behind a load balancer, both `node-cache` and the in-process `EventEmitter` store state only in each process's own RAM, so instances cannot see each other's memory. When an agent updates a hub on Instance A, only Instance A deletes `hubs:all`, leaving Instances B and C serving stale hub data from their local caches until their 60-second TTL expires. Likewise, an in-process `EventEmitter` only triggers listeners inside the same Node process, so a `'parcel-booked'` event emitted on Instance A is never received by listeners on Instances B or C. To scale horizontally, replace `node-cache` with a shared distributed cache such as Redis, and replace the local `EventEmitter` with an external message broker or pub/sub system (such as Redis Pub/Sub, RabbitMQ, or Kafka). Keeping backend instances stateless ensures any instance behind the load balancer can handle any request identically without data inconsistency.
+
+---
+
 ## Backend REST API Endpoints (`/api/v1`)
 
 | Method | Endpoint | Access | Purpose |
 | :--- | :--- | :--- | :--- |
 | `POST` | `/api/v1/auth/register` | Public | Register a new `customer` account (ignores client-sent role, hashes password with `bcrypt`) |
 | `POST` | `/api/v1/auth/login` | Public | Verify password and issue a 1-hour JWT containing `id` and `role` |
-| `GET` | `/api/v1/hubs` | Public | List all courier hubs |
-| `PATCH` | `/api/v1/hubs/:id` | Agent | Toggle a hub's `isOperational` status |
-| `POST` | `/api/v1/parcels` | Customer | Validate hub/body and book a parcel with server-calculated charge |
+| `GET` | `/api/v1/hubs` | Public | List all courier hubs (cached 60s via `node-cache` with `X-Cache: HIT/MISS`) |
+| `PATCH` | `/api/v1/hubs/:id` | Agent | Toggle a hub's `isOperational` status and invalidate `hubs:all` cache |
+| `POST` | `/api/v1/parcels` | Customer | Validate hub/body, book parcel with server charge, emit `parcel-booked` async |
 | `GET` | `/api/v1/parcels/my` | Customer | List logged-in customer's parcels newest first with populated `originHub` (`name`, `city`) |
 | `PATCH` | `/api/v1/parcels/:id/cancel` | Owner only | Cancel the logged-in customer's own `booked` parcel |
 | `PATCH` | `/api/v1/parcels/:id/status` | Agent | Move a parcel forward by one status step |
@@ -202,7 +251,7 @@ All three models enable `{ timestamps: true }`:
 Registered in `backend/server.js` in the following order:
 
 1. `requestLogger` (`backend/middleware/requestLogger.js`) – Global logger that hooks into `res.on('finish')` and logs `[METHOD] [PATH] [STATUS] [RESPONSE-TIME ms]`.
-2. `cors()` – Enables cross-origin requests from the Vite frontend.
+2. `cors({ exposedHeaders: ['X-Cache'] })` – Enables cross-origin requests from the Vite frontend and exposes `X-Cache`.
 3. `express.json()` – Parses incoming JSON request bodies.
 4. **API Routers** (`/api/v1/auth`, `/api/v1/hubs`, `/api/v1/parcels`):
    - `authGuard` (`backend/middleware/authGuard.js`) – Verifies Bearer JWT and sets `req.user = { id, role }`, or returns `401`.
@@ -213,34 +262,10 @@ Registered in `backend/server.js` in the following order:
 
 ---
 
-## JWT Authentication Flow
-
-1. **Register (`POST /api/v1/auth/register`)**: Customer submits `name`, `email`, `password` (and optional `phone`). Server hashes password with `bcrypt`, forces `role: "customer"`, and returns the user without `password`.
-2. **Login (`POST /api/v1/auth/login`)**: Server selects `+password`, verifies via `bcrypt.compare()`, signs a 1-hour JWT `{ id, role }`, and returns `{ success: true, token, user }`.
-3. **Protected Requests**: Client sends `Authorization: Bearer <token>`. `authGuard` sets `req.user`, then `authorize(...)` checks role permissions.
-
----
-
 ## Richardson Maturity Model
 
 This API is at **Richardson Maturity Model Level 2** because it exposes distinct resource URIs (`/api/v1/auth`, `/api/v1/hubs`, `/api/v1/parcels`) and uses proper HTTP methods (`GET`, `POST`, `PATCH`) with meaningful status codes (`200`, `201`, `400`, `401`, `403`, `404`, `409`, `500`).
 It does not reach Level 3 because responses return JSON resource representations directly without HATEOAS hypermedia links (`_links`) to advertise subsequent state transitions.
-
----
-
-## Postman Testing Instructions (Tasks 3 & 4)
-
-1. Run `cd backend && npm run seed && npm start`.
-2. `GET /api/v1/hubs` → Confirm at least 3 hubs exist and `Bengaluru South Hub` has `isOperational: false`.
-3. `POST /api/v1/auth/register` → Register a customer (`201`); repeat the same email to verify MongoDB duplicate-key `11000` returns `409` (`{ "success": false, "message": "Duplicate value for email..." }`).
-4. `POST /api/v1/auth/login` → Log in as customer (`200`) and as seeded agent (`agent@swiftparcel.com` / `Agent@123`).
-5. `POST /api/v1/parcels` with operational `originHub` `_id`, `weightKg: 2`, `serviceType: "express"`, `charge: 1` → Returns `201` with `trackingId` (`SP-...`) and server-calculated `charge: 135`.
-6. `POST /api/v1/parcels` with `Bengaluru South Hub` `_id` → Returns `400` (`Selected origin hub is currently not operational.`).
-7. `POST /api/v1/parcels` with `weightKg: 50` → Triggers Mongoose `ValidationError` and returns `400` (`Weight cannot exceed 30 kg.`).
-8. `POST /api/v1/parcels` with `originHub: "invalid-id"` → Triggers Mongoose `CastError` and returns `400` (`Invalid _id format.`).
-9. `GET /api/v1/parcels/my` → Returns customer's parcels sorted newest first with `originHub` populated (`name`, `city`).
-10. `PATCH /api/v1/parcels/:id/status` (agent token) → Sending `{ "status": "delivered" }` on a `booked` parcel returns `400`; advancing `booked` → `in-transit` returns `200`; sending `{ "status": "booked" }` on `in-transit` returns `400`.
-11. `PATCH /api/v1/parcels/:id/cancel` → Cancelling `booked` parcel by owner returns `200`; cancelling `in-transit` parcel returns `400`; cancelling another customer's parcel returns `403`.
 
 ---
 
