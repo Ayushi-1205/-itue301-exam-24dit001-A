@@ -1,14 +1,23 @@
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { API_BASE_URL } from '../config';
+import { useAuth } from '../context/AuthContext';
 
-// Page for booking a new parcel with live derived charge calculation
+// Page for booking a new parcel with live client-side estimate and POST /api/v1/parcels
 function BookParcelPage() {
+  const { token, logout } = useAuth();
+  const navigate = useNavigate();
+
   // Controlled form state
   const [originHub, setOriginHub] = useState('');
   const [destinationCity, setDestinationCity] = useState('');
   const [weightKg, setWeightKg] = useState('2');
   const [serviceType, setServiceType] = useState('standard');
-  const [submittedMessage, setSubmittedMessage] = useState('');
+
+  // API submission states
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [bookedParcel, setBookedParcel] = useState(null);
 
   // Derive estimated charge directly from form state (not stored in separate useState)
   // Formula: Base = 50 + (20 * weight); Express = Base * 1.5; rounded to nearest rupee
@@ -19,19 +28,70 @@ function BookParcelPage() {
     ? Math.round(serviceType === 'express' ? baseCharge * 1.5 : baseCharge)
     : 0;
 
-  const handleSubmit = (event) => {
+  const handleSubmit = async (event) => {
     event.preventDefault();
 
     if (!originHub.trim() || !destinationCity.trim() || !isValidWeight) {
-      setError('Please enter origin hub, destination city, and a valid weight greater than 0.');
-      setSubmittedMessage('');
+      setError(
+        'Please enter origin hub, destination city, and a valid weight greater than 0.'
+      );
+      setBookedParcel(null);
       return;
     }
 
+    setLoading(true);
     setError('');
-    setSubmittedMessage(
-      `Booking preview ready: ${originHub.trim()} to ${destinationCity.trim()} (${parsedWeight} kg, ${serviceType}) — Estimated Charge: ₹${estimatedCharge}. Backend API integration will be added in Task 2.`
-    );
+    setBookedParcel(null);
+
+    try {
+      // Send only shipment details; server calculates the authoritative charge
+      const response = await fetch(`${API_BASE_URL}/api/v1/parcels`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          originHub: originHub.trim(),
+          destinationCity: destinationCity.trim(),
+          weightKg: parsedWeight,
+          serviceType,
+        }),
+      });
+
+      if (response.status === 401) {
+        logout();
+        navigate('/', { replace: true });
+        return;
+      }
+
+      if (!response.ok) {
+        let message = 'Unable to book parcel. Please try again.';
+        try {
+          const errorData = await response.json();
+          if (errorData?.message) {
+            message = errorData.message;
+          }
+        } catch {
+          // Keep fallback error message if response body is not JSON
+        }
+        throw new Error(message);
+      }
+
+      const data = await response.json();
+      const createdParcel = data.parcel || data.data || data;
+      setBookedParcel(createdParcel);
+
+      // Reset form inputs after successful booking
+      setOriginHub('');
+      setDestinationCity('');
+      setWeightKg('2');
+      setServiceType('standard');
+    } catch (err) {
+      setError(err.message || 'Unable to book parcel. Please try again.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -39,12 +99,29 @@ function BookParcelPage() {
       <div className="card form-card">
         <h1>Book a Parcel</h1>
         <p className="subtitle">
-          Enter shipment details below to calculate the live shipping charge.
+          Enter shipment details below to estimate charges and submit your booking.
         </p>
 
-        {error && <div className="alert alert-error">{error}</div>}
-        {submittedMessage && (
-          <div className="alert alert-success">{submittedMessage}</div>
+        {error && (
+          <div className="alert alert-error" role="alert">
+            {error}
+          </div>
+        )}
+
+        {bookedParcel && (
+          <div className="alert alert-success" role="status">
+            <strong>Parcel booked successfully!</strong>
+            <div className="booking-result-details">
+              <span>
+                Tracking ID: <strong>{bookedParcel.trackingId}</strong>
+              </span>
+              {bookedParcel.charge !== undefined && (
+                <span>
+                  Final Charge: <strong>₹{bookedParcel.charge}</strong>
+                </span>
+              )}
+            </div>
+          </div>
         )}
 
         <form onSubmit={handleSubmit} className="form-layout">
@@ -109,8 +186,12 @@ function BookParcelPage() {
             </span>
           </div>
 
-          <button type="submit" className="btn btn-primary btn-full">
-            Preview Booking
+          <button
+            type="submit"
+            className="btn btn-primary btn-full"
+            disabled={loading}
+          >
+            {loading ? 'Booking Parcel...' : 'Book Parcel'}
           </button>
         </form>
       </div>

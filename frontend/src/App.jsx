@@ -51,7 +51,7 @@ function App() {
                       fallback={
                         <section className="page-container">
                           <div className="card loading-box">
-                            Loading Agent Panel...
+                            Loading agent tools...
                           </div>
                         </section>
                       }
